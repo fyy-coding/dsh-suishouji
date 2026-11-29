@@ -10,7 +10,8 @@ const ID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/u;
 const legacyName = name => typeof name==='string' && name.length===29 && name.endsWith('.md') && ID.test(name.slice(0,-3));
 const safeSourceName = (file,ref) => isDatedNoteName(file) || (legacyName(file) && file.slice(0,-3)===ref);
 const DIGEST = /^[a-f0-9]{64}$/u;
-const MAX_LIST = 200, MAX_ITEMS = 20, MAX_INPUT = 32768, MAX_NOTE = 256 * 1024;
+const { MAX_BATCH_CANDIDATES, validateCandidateLimit } = require('./batch-options.cjs');
+const MAX_ITEMS = 20, MAX_INPUT = 32768, MAX_NOTE = 256 * 1024;
 // Refuse (rather than present a partial or ambiguous ID index) on oversized inboxes.
 const MAX_ENTRIES = 8192, MAX_DATED_HEADS = 2048, ID_PREFIX_BYTES = 40;
 const decodeUTF8 = new TextDecoder('utf-8', { fatal:true, ignoreBOM:true });
@@ -175,12 +176,12 @@ function uniqueName(index,id) {
   if (!file) throw error('EAMBIGUOUS','收件箱中有多篇同 ID 的笔记，不能选择其中一篇。',id);
   return file;
 }
-function listNotes(cfg) {
-  const dir=getDirectory(cfg);
+function listNotes(cfg, candidateLimit) {
+  const limit=validateCandidateLimit(candidateLimit), dir=getDirectory(cfg);
   let index; try { index=captureIndex(dir); } catch(e) { if(e.code==='ENOENT') return []; throw e; }
-  const out=[], ids=[...index.names.keys()].filter(id=>index.names.get(id)).sort().reverse().slice(0,MAX_LIST);
+  const out=[], ids=[...index.names.keys()].filter(id=>index.names.get(id)).sort().reverse().slice(0,MAX_BATCH_CANDIDATES);
   for (const id of ids) {
-    try { const {title,created}=readCapture(dir,index.names.get(id),id,false,index.staging).capture; out.push({id,title,created}); }
+    try { const {title,created}=readCapture(dir,index.names.get(id),id,false,index.staging).capture; out.push({id,title,created}); if(out.length===limit) break; }
     catch(e) { if (!skippable(e)) throw e; }
   }
   return out;

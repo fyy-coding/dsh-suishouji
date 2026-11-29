@@ -36,7 +36,7 @@ async function main() {
     assert.equal(entries.length, 1, 'manager inventory must contain one published host module');
     assert.equal(entries[0].fiberPhase, 'active', entries[0].diagnostic);
     const manifest=JSON.parse(fs.readFileSync(path.join(profileDir,'node_modules',NAME,'package.json'),'utf8'));
-    assert.equal(manifest.name,NAME); assert.equal(manifest.version,'2.3.0','this acceptance suite requires the installed 2.3.0 package');
+    assert.equal(manifest.name,NAME); assert.equal(manifest.version,require('../integrated/package.json').version,'artifact must match the local release manifest');
     assert.ok(cmd(), 'real command must be installed');
     assert.equal(cmd().recordInput, false);
   };
@@ -57,6 +57,38 @@ async function main() {
         const changed = await manager.installBundle(expected('candidate.tgz'));
         assert.equal(changed.application, 'applied', JSON.stringify(changed));
         await assertActive();
+      } else if (action === 'config') {
+        const settings=ctx.get('settings'); assert.ok(settings,'actual host settings service must be active');
+        const defaults={batchAiEnabled:true,batchCandidateLimit:200};
+        const descriptor=()=>settings.describe().find(v=>v.ns==='suishouji-integrated');
+        const form=descriptor(); assert.ok(form,'Config must be projected on the installed entry');
+        assert.equal(form.applies,'live'); assert.equal(form.autoGenerate,true); assert.deepEqual(form.value,defaults);
+        // Inspect uses this public projector on the live Loader entry's Config. Test the
+        // real package, not a test schema or a hand-written JSON Schema approximation.
+        const {createConfigProjector,isNativeConfigSchema}=load('@deepseek-ai/dsh-app-boot');
+        const entry=ctx.get('configEditor').entries().find(row=>row.options.id===form.ns);
+        const native=entry?.fiber?.runtime?.Config; assert.ok(isNativeConfigSchema(native));
+        const {schema:jsonSchema,acceptsMissing,limitations}=(await createConfigProjector())(native,'config');
+        assert.equal(acceptsMissing,true); assert.deepEqual(limitations,[]);
+        const props=jsonSchema.anyOf.find(n=>n.properties).properties;
+        assert.deepEqual(Object.keys(props).sort(),Object.keys(defaults).sort());
+        assert.equal(props.batchAiEnabled.default,true); assert.ok(props.batchAiEnabled.anyOf.some(n=>n.type?.includes('boolean')));
+        assert.equal(props.batchCandidateLimit.default,200);
+        assert.ok(props.batchCandidateLimit.anyOf.some(n=>n.type?.includes('integer')&&n.minimum===1&&n.maximum===200));
+        const schema=form.schema, fields=schema.refs[schema.uid].dict;
+        assert.deepEqual(Object.keys(fields).sort(),Object.keys(defaults).sort());
+        const ai=schema.refs[fields.batchAiEnabled], limit=schema.refs[fields.batchCandidateLimit];
+        assert.equal(ai.type,'boolean'); assert.equal(ai.meta.default,true); assert.equal(limit.type,'number');
+        assert.deepEqual([limit.meta.min,limit.meta.max,limit.meta.step,limit.meta.default],[1,200,1,200]);
+        for(const f of [ai,limit]) for(const lang of ['en','zh']) assert.ok(f.meta.description[lang]);
+        for(const bad of [0,201,1.5,'2']) await assert.rejects(settings.update(form.ns,{batchCandidateLimit:bad},form.revision));
+        await assert.rejects(settings.update(form.ns,{batchAiEnabled:'false'},form.revision));
+        const updated={batchAiEnabled:false,batchCandidateLimit:1};
+        await settings.update(form.ns,updated,form.revision); assert.deepEqual(descriptor().value,updated);
+        const status=async()=>{const r=await cmd().handler({rawInput:'status',agent,signal:new AbortController().signal,attachments:[]});assert.equal(r.kind,'success');return r.text;};
+        assert.match(await status(),/批量 AI：关闭；批量候选上限：1；/);
+        await settings.replace(form.ns,{},descriptor().revision); assert.deepEqual(descriptor().value,defaults);
+        assert.match(await status(),/批量 AI：开启（仅手动生成）；批量候选上限：200；/);
       } else if (action === 'enabled-at-boot') await assertActive();
       else if (action === 'enable-entry' || action === 'disable-entry') await toggle(action === 'enable-entry',true);
       else if (action === 'enable' || action === 'disable') await toggle(action === 'enable');

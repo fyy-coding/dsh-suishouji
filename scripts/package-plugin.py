@@ -33,7 +33,8 @@ def sha(b): return hashlib.sha256(b).hexdigest()
 def install_bundle(test):
     native = NATIVE[:1] if test else NATIVE
     spec = json.loads((PKG/'package.json').read_bytes())
-    assert not any(k in spec for k in ['dependencies','scripts','optionalDependencies'])
+    assert not any(k in spec for k in ['scripts','optionalDependencies'])
+    assert spec.get('dependencies') == {'@deepseek-ai/schemastery': '~3.19.0'}
     files = {'package.json': (PKG/'package.json').read_bytes()}
     for name in spec['files']:
         if name=='bin': continue

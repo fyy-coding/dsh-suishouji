@@ -1,1 +1,6 @@
-{"meta":{"title":"Quick capture","description":"Capture copied text or images with Ctrl+Alt+N (Mac: ⌘⌥N) and add an optional remark. Enter saves offline; Escape keeps the draft. Runs with DSH. Use /suishouji settings to choose a vault, manual to resume a deferred draft or type without reading the clipboard; the shortcut always opens the current clipboard, status to check the shortcut, and batch to optionally organize saved notes."}}
+{
+  "settings": {
+    "batchAiEnabled": "Allow batch AI organization. Only choosing saved captures and clicking Generate sends text to the model. Turning this off stops the batch; offline capture and saving still work.",
+    "batchCandidateLimit": "Maximum saved captures shown in the batch list, newest first (1–200; default 200). This does not change the six-capture limit per generation."
+  },
+  "meta":{"title":"Quick capture","description":"Capture copied text or images with Ctrl+Alt+N (Mac: ⌘⌥N) and add an optional remark. Enter saves offline; Escape keeps the draft. Runs with DSH. Use /suishouji settings to choose a vault, manual to resume a deferred draft or type without reading the clipboard; the shortcut always opens the current clipboard, status to check the shortcut, and batch to optionally organize saved notes."}}

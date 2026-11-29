@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -156,7 +157,8 @@ def worker(root, desk, args, win):
     profile = Path(env['DSH_PROFILE_DIR']); state = Path(env['SUISHOUJI_PLUGIN_TEST_HOME'])
     write_json(profile/'package.json', {'name':'ssj-qa', 'private':True, 'version':'0.0.0', 'dsh':{'profile':{'bundles':[]}}})
     rows = [{'id':id,'name':'@deepseek-ai/'+pkg} for id,pkg in [('timer','cordis-plugin-timer'),('hmr','dsh-hmr'),
-                                                                  ('command-runtime','dsh-commands'),('plugin-manager','dsh-plugin-manager')]]
+                                                                  ('command-runtime','dsh-commands'),('plugin-manager','dsh-plugin-manager'),
+                                                                  ('config-editor','dsh-config-editor'),('settings','dsh-settings')]]
     rows[1]['config']={'root':[]}
     write_json(profile/'cordis.patch.yml',[{'insert':rows}])  # JSON is YAML; no active profile/base bundle used.
     vault = root/'vault'; vault.mkdir(); inbox = vault/'Fixture Inbox'
@@ -165,6 +167,15 @@ def worker(root, desk, args, win):
         archive = Path(args.artifact).resolve(strict=True)
         # Give the real DSH manager a local tarball, with all of its package operations isolated/offline.
         opts = f'autoInstallPeers: false\noffline: true\nignoreScripts: true\nregistry: http://127.0.0.1:9/\nstoreDir: {json.dumps(str(root/"store"))}\n'
+        # Mirror only the reviewed Desktop runtime dependency closure, inside this temporary
+        # profile. Use actual distribution bytes, not mocks, lifecycle scripts or the user's store.
+        subprocess.run([str(exe),str(HERE/'desktop-schema-fixture.cjs')],cwd=root,env=env,check=True)
+        opts+='overrides:\n'
+        for directory in sorted((root/'desktop-deps').iterdir()):
+            pkg=json.loads((directory/'package.json').read_text(encoding='utf8'))
+            tgz=root/(directory.name+'.tgz')
+            with tarfile.open(tgz,'w:gz') as tar: tar.add(directory,arcname='package')
+            opts+=f'  {json.dumps(pkg["name"])}: {json.dumps("file:"+tgz.as_posix())}\n'
         (profile/'pnpm-workspace.yaml').write_text(opts, encoding='ascii')
         shutil.copyfile(archive,root/'candidate.tgz'); print('ARTIFACT SHA256', hashlib.sha256((root/'candidate.tgz').read_bytes()).hexdigest())
     host = Host(exe, root, env)
@@ -189,7 +200,10 @@ def worker(root, desk, args, win):
             check(win.visible_windows(pid)==[],'native window visible before manual')
             print('PASS automatic hidden start + installed EXE identity + OS registration',f'host={host.p.pid} helper={pid}')
             return pid,h
-        pid,h=active('install'); exercise_editor(host,win,pid,h,desk,inbox)
+        pid,h=active('install'); host.action('config')
+        check(win.wait(h,0)!=0 and not win.free_key() and not win.visible_windows(pid),'live settings edit restarted, released, or revealed the helper')
+        print('PASS actual Settings projection / bilingual defaults, bounds, live update + reset on the same hidden helper')
+        exercise_editor(host,win,pid,h,desk,inbox)
         host.action('disable'); check(win.wait(h,5000)==0,'disabled helper survived'); check(win.free_key(),'disable did not release key')
         print('PASS live manager disable: command removed, process exited, hotkey released')
         img_spec=importlib.util.spec_from_file_location('image_qa',HERE/'windows-profile-image.py')

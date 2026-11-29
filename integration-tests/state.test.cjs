@@ -21,7 +21,7 @@ function fixture(t, options = {}) {
   const cfg = { v: 1, vault, inbox, hotkey: initialKey };
   if (options.configured) fs.writeFileSync(settings, JSON.stringify(cfg));
   const sent = [], calls = [];
-  const state = createState({ home, platform: options.platform || 'win32', send: m => sent.push(structuredClone(m)),
+  const state = createState({ home, platform: options.platform || 'win32', getBatchOptions: options.getBatchOptions, send: m => sent.push(structuredClone(m)),
     suggest: (input, signal) => { calls.push({ ...input, signal }); return options.suggest ? options.suggest(input, signal) : Promise.resolve(ok); } });
   const msg = m => state.onMessage(m), ack = (key = initialKey, good = true) => msg({ t: 'key', key, ok: good });
   const init = () => { state.init(); ack(options.platform === 'darwin' ? 'Command+Alt+N' : initialKey); };
@@ -366,6 +366,33 @@ test('batch open only lists metadata; Generate sends only selected raw and decla
   x.msg({ t: 'hide' }); x.state.command('batch'); const reopened = x.last('batch');
   assert.equal(reopened.report, ''); assert.deepEqual(reopened.results, []); assert.equal(reopened.batchNotice, '');
   x.msg({ t: 'publish', ids: [a.id] }); x.last('error'); assert.equal(path.dirname(report),dir); assertInbox(dir, ...names, path.basename(report));
+});
+
+test('off means no list, model or publish, even with forged frames; capture and settings are independent', async t => {
+  const configs = {batchAiEnabled:false,batchCandidateLimit:1};
+  const x=fixture(t,{configured:true,getBatchOptions:()=>({...configs})}), a=seed(x,'seed'), before=read(x.settings);
+  x.init(); x.state.command('batch'); assert.match(x.last('batch').batchNotice,/关闭/); assert.deepEqual(x.last('batch').list,[]);
+  for(const t of ['generate','publish']) { x.msg({t,ids:[a.id]}); assert.match(x.last('batch').batchNotice,/关闭/); }
+  x.msg(manual); const d=x.last('editor').draft; x.msg(action(d,'save',{raw:'offline manual'})); x.last('saved');
+  x.state.command('settings'); x.last('settings'); await tick(); assert.equal(read(x.settings),before); assert.deepEqual(x.calls,[]);
+});
+
+test('live config invalidates stale choices, aborts in-flight work; narrowed list is the authorization set', async t => {
+  let config={batchAiEnabled:true,batchCandidateLimit:2}, finish;
+  const x=fixture(t,{configured:true,getBatchOptions:()=>config,suggest:()=>new Promise(resolve=>{finish=resolve;})});
+  const ids=['a','b','c'].map(raw=>seed(x,raw).id).sort().reverse(); x.init(); x.state.command('batch');
+  assert.deepEqual(x.last('batch').list.map(n=>n.id),ids.slice(0,2)); assert.deepEqual(x.calls,[]);
+  x.msg({t:'generate',ids:[ids[2]]}); await tick(); x.last('error'); assert.deepEqual(x.calls,[]);
+  x.msg({t:'generate',ids:ids.slice(0,2)}); assert.equal(x.calls.length,1);
+  config={batchAiEnabled:false,batchCandidateLimit:1}; x.state.configChanged(); assert.equal(x.calls[0].signal.aborted,true);
+  assert.equal(x.last('batch').running,false); assert.deepEqual(x.last('batch').list,[]);
+  finish(ok); await tick(); assert.deepEqual(x.last('batch').results,[]); assert.equal(x.calls.length,1);
+  config={batchAiEnabled:true,batchCandidateLimit:1}; x.state.configChanged(); assert.deepEqual(x.last('batch').list,[]);
+  x.msg({t:'generate',ids:[ids[0]]}); await tick(); x.last('error'); assert.equal(x.calls.length,1);
+  x.msg({t:'batch'}); assert.deepEqual(x.last('batch').list.map(n=>n.id),ids.slice(0,1));
+  // An arriving native frame must consult live settings even before the host reload event.
+  config={batchAiEnabled:false,batchCandidateLimit:1}; x.msg({t:'generate',ids:[ids[0]]});
+  assert.match(x.last('batch').batchNotice,/关闭/); assert.equal(x.calls.length,1);
 });
 
 test('Generate requires the listed identity (including title beyond displayed prefix); unchanged metadata authorizes latest capture with empty optional remark', async t => {

@@ -1,1 +1,6 @@
-{"meta":{"title":"随手记","description":"随 DSH 启停的离线摘录（文字或图片）。复制后按 Ctrl+Alt+N（Mac：⌘⌥N），可直接写备注。Enter 保存、Esc 暂存；首次 /suishouji settings 选择仓库。热键每次读当前剪贴板，不显示旧草稿。manual 恢复暂存或手写（不读剪贴板），status 查实际热键，batch 对已保存的摘录按需整理。无需另开应用。"}}
+{
+  "settings": {
+    "batchAiEnabled": "允许批量 AI 整理。只有手动勾选已存摘录并点击生成，才向模型发送文字。关闭会停止当前批次，不影响离线记录和保存。",
+    "batchCandidateLimit": "批量清单最多显示多少条已存摘录，按从新到旧排列（1–200，默认 200）。每次生成仍最多勾选 6 条。"
+  },
+  "meta":{"title":"随手记","description":"随 DSH 启停的离线摘录（文字或图片）。复制后按 Ctrl+Alt+N（Mac：⌘⌥N），可直接写备注。Enter 保存、Esc 暂存；首次 /suishouji settings 选择仓库。热键每次读当前剪贴板，不显示旧草稿。manual 恢复暂存或手写（不读剪贴板），status 查实际热键，batch 对已保存的摘录按需整理。无需另开应用。"}}

@@ -17,7 +17,7 @@ function organizer(io,send,onChange){
        // Keep the leaf and digest local: never expose them to the model or renderer.
        entries.push({id:item.id,title:item.title,digest:item.digest,file:item.file,suggestion});
      }catch(e){if(ctl.signal.aborted||gen!==generation)break;entries.push({id,title:list.find(x=>x.id===id)?.title||id,error:e.message});
-       if(['UNAVAILABLE','AUTH','NO_MODEL','RATE','BUSY'].includes(e.code)){batchNotice='已停止剩余请求（模型或额度不可用）。';break;}}
+       if(['UNAVAILABLE','AUTH','NO_MODEL','RATE','BUSY','DISABLED'].includes(e.code)){batchNotice='已停止剩余请求（模型或额度不可用）。';break;}}
    }}finally{if(gen===generation){controller=null;if(!batchNotice.startsWith('已停止'))batchNotice='已结束。只有勾选并确认发布的建议才会写入。';emit();}}
  }
  function stop(){if(controller){cancel();batchNotice='已停止，可确认先前成功的条目。';emit();}}

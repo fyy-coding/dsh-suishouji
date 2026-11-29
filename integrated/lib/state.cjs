@@ -10,6 +10,7 @@ const { validateImagePng, MAX_PNG_BYTES } = require('./image.cjs');
 const { parseKey, defaultKey } = require('./platform.cjs');
 const { organizer } = require('./organizer.cjs');
 const notes = require('./batch.cjs');
+const { DEFAULT_BATCH_OPTIONS, AI_DISABLED } = require('./batch-options.cjs');
 
 const fields = ['raw', 'title', 'thoughts', 'tags', 'source'];
 const MAX_TEXT = 512 * 1024; // total UTF-8 bytes, not JS string length or JSON-escaped bytes
@@ -176,7 +177,8 @@ function contains(dir, child) {
 }
 function displayTitle(s) { return s.length <= 200 ? s : s.slice(0, 199).replace(/[\uD800-\uDBFF]$/u, '') + '…'; }
 
-function createState({ home, platform = process.platform, send, suggest }) {
+function createState({ home, platform = process.platform, send, suggest, getBatchOptions = () => DEFAULT_BATCH_OPTIONS }) {
+  let batchOptions = getBatchOptions();
   let started = false, closed = false, storage, settingsFile, draftFile, cfg, draft = null;
   let dirty = false, rejected = false, timer = null, view = 'hidden', epoch = 0;
   let activeKey = null, binding = null, detail = '', privateLegacy = false;
@@ -202,11 +204,13 @@ function createState({ home, platform = process.platform, send, suggest }) {
   // An organizer run retains only selection, checksums and preview. Give it a
   // model function that never exposes arbitrary provider text/credentials on error.
   const modelErrors = {
-    UNAVAILABLE: '模型服务不可用。', AUTH: '模型凭据不可用。', NO_MODEL: '没有可用的默认模型。',
+    DISABLED: AI_DISABLED, UNAVAILABLE: '模型服务不可用。', AUTH: '模型凭据不可用。', NO_MODEL: '没有可用的默认模型。',
     RATE: '模型额度或速率受限。', BUSY: '模型服务正忙。', TIMEOUT: '模型请求超时。', FORMAT: '模型返回的建议格式不正确。', MODEL: '模型未能生成建议。',
   };
   async function selectedText(input, signal) {
     try {
+      // Recheck each item, even if the Loader's reconciliation event has not arrived yet.
+      if (!getBatchOptions().batchAiEnabled) throw Object.assign(failure(AI_DISABLED), { code: 'DISABLED' });
       if (typeof suggest !== 'function') throw Object.assign(failure(''), { code: 'UNAVAILABLE' });
       const s = await suggest(input, signal);
       const valid = (v, max) => isText(v, max * 4) && !!v.trim() && [...v].length <= max && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(v);
@@ -225,7 +229,7 @@ function createState({ home, platform = process.platform, send, suggest }) {
   const batch = organizer({ ...notes,
     listNotes(loc) {
       listed.clear();
-      return notes.listNotes(loc).map(({ id, title, created }) => {
+      return notes.listNotes(loc, batchOptions.batchCandidateLimit).map(({ id, title, created }) => {
         listed.set(id, { titleHash: titleHash(title), created });
         return { id, title: displayTitle(title), created };
       });
@@ -236,10 +240,18 @@ function createState({ home, platform = process.platform, send, suggest }) {
       return { id, raw: item.raw, remark: item.remark, title: displayTitle(item.title), digest: item.digest, file: item.file };
     },
   }, selectedText, showProgress);
-  function showProgress() {
+  function showProgress(notice = '') {
     if (view !== 'batch' || closed) return;
     const { list, results, running, batchNotice, report } = batch.publicState();
-    emit({ t: 'batch', list, results: results.map(({ id, title, suggestion, error: why }) => suggestion ? { id, title, suggestion } : { id, title, error: why }), running, batchNotice, report });
+    emit({ t: 'batch', list, results: results.map(({ id, title, suggestion, error: why }) => suggestion ? { id, title, suggestion } : { id, title, error: why }), running, batchNotice: batchOptions.batchAiEnabled ? (notice || batchNotice) : AI_DISABLED, report });
+  }
+  // Invalidate a stale selection/preview and abort pending requests immediately. Never
+  // open a window, read notes, or call a model as a side effect of a DSH config edit.
+  function configChanged() {
+    const next = getBatchOptions();
+    if (closed || (next.batchAiEnabled === batchOptions.batchAiEnabled && next.batchCandidateLimit === batchOptions.batchCandidateLimit)) return;
+    batchOptions = next; batch.reset(); listed.clear();
+    showProgress('批量配置已更新；点击刷新列表后重新选择摘录。');
   }
   function setView(next) { const was = view; view = next; ++epoch; if (was === 'batch' && next !== was) batch.stop(); }
   function manifest(s) {
@@ -525,7 +537,8 @@ function createState({ home, platform = process.platform, send, suggest }) {
     setView('hidden'); emit({ t: 'saved', message: '已保存 · ' + path.basename(out.path) + (warning ? '；' + warning : '') });
   }
   function openBatch() {
-    flushForView();
+    flushForView(); configChanged();
+    if (!batchOptions.batchAiEnabled) { setView('batch'); showProgress(); return; }
     if (!cfg.vault) { settings('请先设置笔记库，再打开批量整理。'); return; }
     if (!batch.publicState().running) {
       batch.reset(); listed.clear(); // Refresh/re-open starts a fresh chooser, never an adoptable stale preview/report.
@@ -564,7 +577,10 @@ function createState({ home, platform = process.platform, send, suggest }) {
         case 'stop': batch.stop(); break;
         case 'generate':
         case 'publish': {
-          if (view !== 'batch' || !cfg.vault) return;
+          if (view !== 'batch') return;
+          configChanged();
+          if (!batchOptions.batchAiEnabled) { showProgress(); return; }
+          if (!cfg.vault) return;
           if (!Array.isArray(obj.ids) || !obj.ids.length || obj.ids.length > 6 || !obj.ids.every(id => isText(id, 26) && ID.test(id))) throw failure('请选择列表中的 1–6 条摘录。');
           settingsFile.verify(); const loc = location(cfg), ids = [...obj.ids];
           if (obj.t === 'publish') { batch.publish(loc, ids); break; }
@@ -582,6 +598,6 @@ function createState({ home, platform = process.platform, send, suggest }) {
     closed = true; binding = null; batch.reset(); clearTimeout(timer);
     if (started) { try { flush(); } catch { throw failure(failedDraft); } }
   }
-  return { init, onMessage, command, selectRegisteredVault, status, dispose };
+  return { init, onMessage, command, selectRegisteredVault, status, configChanged, dispose };
 }
 module.exports = { createState };

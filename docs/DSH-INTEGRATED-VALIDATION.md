@@ -2,6 +2,10 @@
 
 **用户只需安装一个 Host 插件**，日常只启动 DSH。支持边界：Windows 10 22H2 / 11 x64；macOS 13+ Intel x86_64 及 Apple Silicon arm64，并且相应版本的 DSH Desktop 须可运行。Windows 10 和 macOS 均不是本机交互验收结果。
 
+## 2.4.0：插件配置
+
+正式包 147,262 B，SHA-256 `d28a94c5702b0d783252bc64a28321725ed476aa21416619eead0db9fe0871da`。Windows 11 x64 上在临时 DSH Desktop 0.2.2-rc.5 profile 实装此包；从实际运行的插件投影配置，验证中英文设置、布尔默认值 `true`、候选数量默认 `200`（整数 1–200），非法类型及越界值被拒绝。修改、重置时原生进程和全局热键保持不变，窗口不弹出。合成文字与图片的保存、停用、冷启均通过。Windows Node 离线回归 129/129，无跳过；覆盖禁用 AI、取消进行中的请求、缩减候选范围、旧预览不能发布、关闭 AI 后仍可保存。三份原生组件未变；没有新增 macOS 实机或 CI 运行结果。
+
 ## 2.3.0：可读文件名
 
 Windows 11 x64 上在临时 profile 实装本次正式包（145029 B；SHA-256 `c1bbf791ea7e1417691f7503cfe35a752495ece0c1e8837502bb712b35c2b4ed`），真实 WinForms Enter 保存文字及图片时逐篇核对时间文件名、ID 和图片字节；热键注册、释放和冷启均通过。使用受控数据，未读取工作桌面的剪贴板，未在个人仓库写测试笔记。另以实际 2.2.1 写入器生成旧 ID 笔记和 v1 报告，在新版重试不改旧字节；新旧混合批次的相对链接均指到真实文件。Windows 上 137 项离线回归（集成版 126 项，另加旧生产端 11 项）全过，包括不同进程争用同秒文件名、索引创建各阶段中断、编辑后不覆盖和新旧报告合入。三份原生二进制沿用 2.2.1，**未新增 macOS 原生运行或交互结果**。
@@ -83,7 +87,7 @@ python -I -S -B integration-tests/windows-image-test.py
 # 当源码树中三架构文件就位时，刷新 SHA-256 清单，创建 npm tgz 和源码 ZIP
 python scripts/package-plugin.py
 # 在隔离 desktop 内测试本机安装的 DSH，路径改为本机实际桌面程序
-python -I -S -B integration-tests/windows-profile.py --desktop 'C:\Path\To\DeepSeek Harness.exe' --artifact 'dist/suishouji-dsh-integrated-2.3.0.tgz'
+python -I -S -B integration-tests/windows-profile.py --desktop 'C:\Path\To\DeepSeek Harness.exe' --artifact 'dist/suishouji-dsh-integrated-2.4.0.tgz'
 ```
 
 ```sh

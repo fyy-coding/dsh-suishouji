@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createState } from './state.cjs';
+import { normalizeBatchOptions, AI_DISABLED } from './batch-options.cjs';
 import { suggestWithHost, safeCode } from './model.js';
 const require=createRequire(import.meta.url);
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -40,11 +41,13 @@ function lock(h){
   try {db.exec('BEGIN IMMEDIATE');return ()=>db.close();} catch(e){db.close();throw Error('LOCK');}
 }
 const reason=code=>({PLATFORM:'本机架构不在此包支持范围。',PROFILE:'未检测到桌面 profile。',LOCK:'本 profile 已有实例或数据目录不可写。',BINARY:'组件未通过完整性校验，请重新安装插件。',DATA:'不能读取插件配置或草稿，原文件未被覆盖。',READY:'原生组件启动未在限时内完成。',PROTO:'原生组件通信异常。',GONE:'原生组件已退出。'}[code]||'组件文件不可用或数据目录无权限。');
-export function createRuntime(ctx){
+export function createRuntime(ctx,readConfig){
+  const getBatchOptions=()=>normalizeBatchOptions(readConfig());
   let current=null,closed=false,last='尚未启动。';
   const getStatus=()=>{
     const s=current?.state?.status();const active=!!current?.handshake&&!current.ended;
-    return `随手记 ${require('../package.json').version} 已启用；`+(!active?(current&&!current.ended?'正在启动。':last+' 在插件管理中重新启用，或输入 /suishouji manual 重试。'):
+    const {batchAiEnabled,batchCandidateLimit}=getBatchOptions();
+    return `随手记 ${require('../package.json').version} 已启用；批量 AI：${batchAiEnabled?'开启（仅手动生成）':'关闭'}；批量候选上限：${batchCandidateLimit}；`+(!active?(current&&!current.ended?'正在启动。':last+' 在插件管理中重新启用，或输入 /suishouji manual 重试。'):
       `小窗已就绪；实际热键：${s.activeKey||'未注册（冲突或系统保留）'}；${s.configured?'已选择笔记库':'尚未选择笔记库'}；未保存草稿：${s.pending?'有':'无'}。`+(s.activeKey?'':' 可用 /suishouji settings 更换。')+(!s.configured?' 首次使用可输入 /suishouji settings。':''));
   };
   function start(){
@@ -74,7 +77,7 @@ export function createRuntime(ctx){
         }
       }catch{stop('PROTO');}});
       try{
-        r.state=createState({home:h,platform:process.platform,send,suggest:async(input,signal)=>{
+        r.state=createState({home:h,platform:process.platform,send,getBatchOptions,suggest:async(input,signal)=>{
           const timer=AbortSignal.timeout(60000), bounded=AbortSignal.any([signal,timer]);
           try{return await suggestWithHost(ctx,input,bounded);}catch(e){const code=timer.aborted?'TIMEOUT':safeCode(e);throw Object.assign(Error(known[code]||'整理服务暂不可用。'),{code});}
         }});r.state.init();
@@ -82,12 +85,12 @@ export function createRuntime(ctx){
       return r;
     }catch(e){if(!r?.child){try{unlock?.();}catch{}current=null;last=reason(e.message);return null;}errcode='GONE';r.child.kill();return r;}
   }
-  return {start,status:getStatus,async selectRegisteredVault(vault){
+  return {start,status:getStatus,configChanged(){if(!closed)current?.state?.configChanged();},async selectRegisteredVault(vault){
     const r=current||start();if(!r||!(await r.ready)||r.ended||closed)throw Error(getStatus());
-    const selected=r.state.selectRegisteredVault(vault);return `随手记仓库：${selected.vault}；收件箱：${selected.inbox}。`;
+    r.state.selectRegisteredVault(vault);return '仓库已设置；位置见 /suishouji settings。';
   },async command(action){
     if(action==='status')return getStatus();const r=current||start();if(!r||!(await r.ready)||r.ended||closed)throw Error(getStatus());r.state.command(action);
-    return ({capture:'已请求打开随手记，读取本次剪贴板。',manual:'已请求手动记录，不读取剪贴板。',settings:'已请求打开随手记设置。',batch:'已请求打开已存摘录；未调用模型。'})[action];
+    return ({capture:'已请求打开随手记，读取本次剪贴板。',manual:'已请求手动记录，不读取剪贴板。',settings:'已请求打开随手记设置。',batch:getBatchOptions().batchAiEnabled?'已请求打开已存摘录；未调用模型。':AI_DISABLED})[action];
   },async close(){closed=true;const r=current;if(!r||r.ended)return;
     if(r.handshake && r.child.stdin.writable){try{const ack=new Promise(f=>r.drainAck=f);r.child.stdin.write('{"t":"drain"}\n');await Promise.race([ack,r.end,later(900)]);}catch{}}
     try{r.child.stdin.end('{"t":"quit"}\n');}catch{}await Promise.race([r.end,later(1800)]);if(!r.ended){r.child.kill('SIGKILL');await Promise.race([r.end,later(1500)]);}}};
