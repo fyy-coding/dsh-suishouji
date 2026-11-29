@@ -1,0 +1,5 @@
+{
+  "bin/darwin-arm64/CaptureWindow": "e0a79828b826f16e611e1d2eea78acf13501337bbe449b37834ac67ddbcb2929",
+  "bin/darwin-x64/CaptureWindow": "6574f8f181e68c6b27dd6937a25a6d300724ad945b75639c3f6d00857a14cf68",
+  "bin/win32-x64/CaptureWindow.exe": "66dc0aabcfca1d71f3b1e9085db1af7705a809d062b1d5d0f05c2eef72e735aa"
+}

@@ -1,0 +1,5 @@
+# Preserve source and fixture bytes exactly as packaged, regardless of core.autocrlf.
+* -text
+integrated/bin/** binary
+packages/*.tgz binary
+packages/*.zip binary

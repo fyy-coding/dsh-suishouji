@@ -1,0 +1,37 @@
+name: DSH capture Windows (no account or clipboard)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test packaged Windows helper using only synthetic data
+        shell: pwsh
+        run: |
+          if (Test-Path Suishouji/integrated) { Set-Location Suishouji }
+          $binary='integrated/bin/win32-x64/CaptureWindow.exe'
+          $expected=(Get-Content -Raw -LiteralPath 'integrated/lib/native-hashes.json' | ConvertFrom-Json -AsHashtable)['bin/win32-x64/CaptureWindow.exe']
+          if (!$expected -or (Get-FileHash -LiteralPath $binary).Hash -ne $expected) { throw 'Windows release binary hash mismatch' }
+          node --test 'integration-tests/*.test.cjs'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node integration-tests/fresh-stress.cjs 12
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -S -B integration-tests/windows-image-test.py
+          exit $LASTEXITCODE
+      - name: Recompile and test WinForms component separately
+        shell: pwsh
+        run: |
+          if (Test-Path Suishouji/integrated) { Set-Location Suishouji }
+          & ./integrated/native/windows/build.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -S -B integration-tests/windows-image-test.py
+          exit $LASTEXITCODE

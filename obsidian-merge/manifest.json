@@ -1,0 +1,9 @@
+{
+  "id": "suishouji-merge",
+  "name": "随手记 · 合入 AI 整理区",
+  "version": "1.3.0",
+  "minAppVersion": "1.1.1",
+  "description": "手动预览并确认，把已发布批次的建议追加到未打开且未改变的随手记原笔记。仅本地桌面库。",
+  "author": "Suishouji contributors",
+  "isDesktopOnly": true
+}

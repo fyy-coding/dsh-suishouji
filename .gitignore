@@ -1,0 +1,15 @@
+# Local build, QA and account material must never be staged.
+/build/
+/dist/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+*.tmp
+*.pdb
+.env
+.env.*
+*.pem
+*.key
+.obsidian/
+.suishouji-names/

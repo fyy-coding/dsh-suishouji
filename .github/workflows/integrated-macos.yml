@@ -1,0 +1,96 @@
+name: Integrated plugin • native macOS helper
+
+on:
+  workflow_dispatch:
+  # Opt-in: do not consume private-repository macOS runner minutes on every push.
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: CaptureWindow / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64, machine: arm64 }
+          - { runner: macos-15-intel, arch: x64, machine: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native runner and record SDK/toolchain
+        id: setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = "$MACHINE"
+          root="$GITHUB_WORKSPACE"
+          if [[ ! -f "$root/integrated/PROTOCOL.md" ]]; then root="$root/Suishouji"; fi
+          test -f "$root/integrated/native/macos/build.py"
+          echo "SSJ_ROOT=$root" >> "$GITHUB_ENV"
+          stage="$(mktemp -d "$RUNNER_TEMP/ssj-sdk.XXXXXXXX")"
+          echo "SSJ_STAGE=$stage" >> "$GITHUB_ENV"
+          sw_vers; xcodebuild -version; xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk macosx clang --version
+      - name: Smoke packaged helper bytes against the checked-in SHA-256 inventory
+        id: packed
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SSJ_ROOT"
+          python3 -I -S -B integration-tests/mac-smoke.py --arch "$ARCH" --kind packaged \
+            "integrated/bin/darwin-$ARCH/CaptureWindow"
+      - name: Rebuild this architecture from source alone with the native Xcode SDK
+        id: rebuild
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SSJ_STAGE"
+          mkdir -p integrated/native
+          cp -R "$SSJ_ROOT/integrated/native/macos" integrated/native/
+          out="integrated/bin/darwin-$ARCH/CaptureWindow"
+          test ! -e "$out"
+          # build.py imports its checked-in sibling verifier; keep only its script
+          # directory on the non-stdlib path (-I would hide that sibling).
+          python3 -E -S -B integrated/native/macos/build.py --arch "$ARCH"
+          test -x "$out"
+          xcrun otool -L "$out"
+          shasum -a 256 "$out"
+      - name: Smoke the fresh SDK-built helper (not the packaged helper)
+        id: sdk
+        if: ${{ !cancelled() && steps.rebuild.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -S -B "$SSJ_ROOT/integration-tests/mac-smoke.py" --arch "$ARCH" --kind sdk \
+            "$SSJ_STAGE/integrated/bin/darwin-$ARCH/CaptureWindow"
+      - name: Record each evidence boundary
+        if: always()
+        shell: bash
+        env:
+          PACKAGED: ${{ steps.packed.outcome }}
+          REBUILD: ${{ steps.rebuild.outcome }}
+          SDK_SMOKE: ${{ steps.sdk.outcome }}
+        run: |
+          {
+            echo "### Managed macOS helper: $ARCH ($MACHINE)"
+            echo "| Native check | Outcome |"
+            echo "| --- | --- |"
+            echo "| Package inventory + helper bytes + guarded protocol smoke | $PACKAGED |"
+            echo "| Source-only Xcode SDK build | $REBUILD |"
+            echo "| Fresh SDK binary + guarded protocol smoke | $SDK_SMOKE |"
+            echo
+            echo "Smoke uses native processes, Carbon hotkeys, a fixture host and temporary home."
+            echo "Checks two editor fields, no content buttons, default focus, and window-local Return, Shift+Return, Escape, Tab and Shift+Tab."
+            echo "Image checks start at synthetic Host editor frames: preview, remark focus, image-only Return, Cmd+Shift+Backspace, removal ACK, unavailable image blocks save."
+            echo "No clipboard capture/conversion, attachment storage, on-disk note, Desktop install, physical keypress, IME session, visual/AX test, model call or signing/notarization tested."
+          } >> "$GITHUB_STEP_SUMMARY"

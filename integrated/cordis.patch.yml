@@ -1,0 +1,3 @@
+- insert:
+    - id: suishouji-integrated
+      name: '@suishouji/dsh-integrated'
