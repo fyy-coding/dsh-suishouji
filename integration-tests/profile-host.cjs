@@ -39,6 +39,11 @@ async function main() {
     assert.equal(manifest.name,NAME); assert.equal(manifest.version,require('../integrated/package.json').version,'artifact must match the local release manifest');
     assert.ok(cmd(), 'real command must be installed');
     assert.equal(cmd().recordInput, false);
+    const inspectRange = rawInput => cmd().handler({rawInput,agent,signal:new AbortController().signal,attachments:[]});
+    const rangeStatus = await inspectRange('review status');
+    assert.equal(rangeStatus.kind,'success');assert.match(rangeStatus.text,/没有范围审阅/);
+    const badDates = await inspectRange('organize 2025-02-30');
+    assert.equal(badDates.kind,'error');assert.match(badDates.text,/起止日期/); // validation only: no vault, model or browser
   };
   const toggle = async (on, entry=false) => {
     const row = entry && (await manager.listPlugins()).find(p => p.moduleName === NAME);

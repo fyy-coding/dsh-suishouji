@@ -1,5 +1,5 @@
 {
-  "name": "@suishouji/dsh-integrated", "version": "2.4.0", "private": true,
+  "name": "@suishouji/dsh-integrated", "version": "2.5.0", "private": true,
   "repository": {"type":"git","url":"git+https://github.com/fyy-coding/dsh-suishouji.git","directory":"integrated"},
   "homepage":"https://github.com/fyy-coding/dsh-suishouji",
   "bugs":{"url":"https://github.com/fyy-coding/dsh-suishouji/issues"},

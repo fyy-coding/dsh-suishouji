@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>范围整理 · 随手记</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/review.js" type="module"></script>
+</head>
+<body>
+  <header class="mast"><div class="wrap mast-inner"><span class="brand"><span class="mark" aria-hidden="true">记</span>随手记 <span class="divider">/</span> 整理工作台</span><span class="local"><i aria-hidden="true"></i>本机临时会话</span></div></header>
+  <main class="wrap">
+    <section class="overview" aria-labelledby="main-title">
+      <div><div class="eyebrow">摘录归档 · 人工审核</div><h1 id="main-title">范围整理</h1><p class="muted" id="scope">正在读取本机范围…</p></div>
+      <div class="ai"><div class="actions"><button type="button" id="generate" disabled>生成 AI 建议</button><button type="button" id="cancel" hidden>停止生成</button></div><span id="phase" class="muted" role="status">尚未连接</span></div>
+    </section>
+    <details class="privacy"><summary>数据如何处理？ <span>本地审核，可不用模型</span></summary><p>打开此页和手工编辑不发送内容。只有你主动要求生成，DSH 才逐条将本范围可处理的原文和可公开备注送给配置的模型，不发送库目录、关联页清单或图片，也不做 OCR。页面只连接本机；选择、编辑、跳过都不会写入。关闭页面会丢失未提交的编辑。</p></details>
+    <div id="notice" class="callout" hidden></div><div id="truncated" class="callout" hidden>本地目录或关联页索引不完整，搜索仅涵盖已列出的条目。</div>
+    <div id="connection" class="callout danger" role="alert" hidden><span id="error"></span><button type="button" id="retry" hidden>重新连接</button></div>
+    <p id="feedback" class="feedback" role="status"></p>
+    <noscript>此本地审核页需要启用 JavaScript；没有执行写入。</noscript>
+    <section id="empty" class="empty" hidden><h2>此范围没有摘录</h2><p>未生成建议，也没有要写入的内容。请返回 DSH 选择其他日期范围。</p></section>
+    <section id="workbench" hidden aria-label="逐条审核">
+      <div class="record-bar"><div class="record-jump"><label for="record">审核条目</label><select id="record"></select></div><div class="steps"><button type="button" id="previous">上一条</button><button type="button" id="next">下一条</button></div></div>
+      <div class="sheets">
+        <article class="sheet original" aria-labelledby="source-heading"><header class="sheet-head"><div class="eyebrow">01 / 来源</div><h2 id="source-heading">原始摘录</h2></header>
+          <div class="sheet-content"><h3 id="original-title"></h3><p id="created" class="muted"></p><div id="issue" class="callout" hidden></div>
+          <h4>原文</h4><div id="raw" class="prose"></div><h4>备注</h4><div id="remark" class="prose"></div>
+          <div class="line"></div><div class="eyebrow">处理进度</div><p><span id="progress" class="badge"></span></p><p id="message" class="muted"></p><p id="saved-file" class="filename" hidden></p></div>
+        </article>
+        <article class="sheet" aria-labelledby="edit-heading"><header class="sheet-head"><div class="eyebrow">02 / 去向</div><h2 id="edit-heading">归档编辑</h2></header>
+          <fieldset id="editor" class="sheet-content"><legend class="sr">此条目的归档内容与分类</legend>
+            <fieldset class="modes"><legend>最终内容</legend><div class="segments"><label><input type="radio" name="mode" id="mode-original"><span id="original-label">采用原文</span></label><label><input type="radio" name="mode" id="mode-ai">AI 建议</label><label><input type="radio" name="mode" id="mode-custom">自写</label></div></fieldset>
+            <p class="hint" id="mode-hint">切换版本只替换标题和正文；自写从当前文本开始。</p>
+            <label for="title">归档标题</label><input id="title" type="text" autocomplete="off" placeholder="给这篇笔记起个标题">
+            <label for="body">最终正文</label><textarea id="body" rows="9" placeholder="在此撰写正文，也可直接修改原文或建议。"></textarea>
+            <div class="two-fields"><div><label for="folder">目标目录</label><select id="folder"></select></div><div><label for="project">项目 <small>可选</small></label><input id="project" type="text" autocomplete="off" placeholder="项目名称"></div></div>
+            <fieldset class="field"><legend>分类标签 <small>最多 10 个</small></legend><div id="tags" class="choices"></div><div class="input-action"><label class="sr" for="tag-input">自定义分类标签</label><input id="tag-input" type="text" autocomplete="off" placeholder="自定义标签，如：学习/阅读"><button type="button" id="add-tag">添加标签</button></div></fieldset>
+            <fieldset class="field"><legend>关联页 <small>最多 5 个</small></legend><div id="chosen-links" class="choices"></div><label class="sr" for="search">搜索库内关联页</label><input id="search" type="search" autocomplete="off" placeholder="按笔记名称或路径搜索"><div id="links" class="link-list"></div><p class="hint" id="link-count"></p><button type="button" id="more-links" hidden>显示更多关联页</button></fieldset>
+            <fieldset class="decision"><legend>本条处理方式</legend><div class="decisions"><label><input type="radio" name="decision" id="keep">选择保存</label><label><input type="radio" name="decision" id="skip">本次跳过</label></div></fieldset>
+          </fieldset>
+        </article>
+      </div>
+    </section>
+  </main>
+  <footer class="dock"><div class="wrap dock-inner"><div><strong id="count">已选 0 条</strong><p class="hint">原笔记不改动，预览后再确认写入。</p></div><button type="button" class="primary" id="preview" disabled>预览归档</button></div></footer>
+  <dialog id="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-hint"><div class="eyebrow">最后一步 · 本地写入</div><h2 id="confirm-title">确认归档</h2><p id="confirm-hint">以下是相对于当前笔记库的预计路径，以实际保存结果为准。未选条目不写入。</p><ol id="paths"></ol><div class="dialog-actions"><button type="button" id="back" autofocus>返回编辑</button><button type="button" class="primary" id="confirm">确认写入</button></div></dialog>
+</body>
+</html>

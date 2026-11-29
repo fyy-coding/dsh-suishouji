@@ -13,41 +13,64 @@ function mapFailure(code) {
   if (['RATE_LIMIT','QUOTA','ACCOUNT_QUOTA'].includes(code)) return 'RATE';
   return 'MODEL';
 }
-export async function suggestWithHost(ctx, input, signal) {
-  signal.throwIfAborted();
+const MAX_INPUT_BYTES = 32768, MAX_OUTPUT_BYTES = 24576;
+function checkAbort(signal) { if (signal?.aborted) throw fault('CANCELLED'); }
+
+// Shared by both opt-in organizers. Keep the outbound projection HERE; callers cannot
+// accidentally add catalog paths, media, a history, tools, or a session ID to a request.
+export async function requestCaptureJSON(ctx, input, signal, system, tokenLimit) {
+  checkAbort(signal);
   const {raw, remark} = input || {};
-  if (typeof raw !== 'string' || typeof remark !== 'string' || (!raw.trim() && !remark.trim()) || Buffer.byteLength(raw)+Buffer.byteLength(remark)>32768) throw fault('SIZE');
+  if (typeof raw !== 'string' || typeof remark !== 'string' || raw.length + remark.length > MAX_INPUT_BYTES ||
+      Buffer.byteLength(raw) + Buffer.byteLength(remark) > MAX_INPUT_BYTES || (!raw.trim() && !remark.trim())) throw fault('SIZE');
   const text = JSON.stringify(remark.trim() ? {raw,remark} : {raw});
-  const llm = ctx.get('llm'), selection = ctx.get('agentDefaultModel')?.currentSelection();
-  if (!llm || !selection?.model || !selection.provider || !llm.listProviders().some(x => x.id === selection.provider)) throw fault('NO_MODEL');
-  // Durable conversation replay is not involved: this is a standalone auxiliary request,
-  // not a turn or an extension that edits any Session's model-visible history.
+  let llm, selection;
+  try {
+    llm=ctx.get('llm'); selection=ctx.get('agentDefaultModel')?.currentSelection();
+    if (!llm || !selection?.model || !selection.provider || !llm.listProviders().some(x=>x.id===selection.provider)) throw fault('NO_MODEL');
+  } catch(e) { checkAbort(signal); throw fault(e?.code==='NO_MODEL' ? 'NO_MODEL' : mapFailure(e?.code)); }
   let call;
   try { call = await llm.prepareCall({provider:selection.provider,model:selection.model}, signal, (controls, info) => ({...controls,
     ...(info.reasoning?.efforts?.length ? {reasoningEffort:info.reasoning.efforts[0].id} : {}),
-    maxTokens:Math.min(2048, info.defaultMaxTokens || 2048)})); }
-  catch(e) { if (signal.aborted) throw fault('CANCELLED'); throw fault(mapFailure(e?.code)); }
-  const options = {...call.config, system:SYSTEM, purpose:'suishouji-suggestion', messages:[{role:'user',content:[{type:'text',text}]}], signal};
+    maxTokens:Math.min(tokenLimit, info.defaultMaxTokens || tokenLimit)})); }
+  catch(e) { checkAbort(signal); throw fault(mapFailure(e?.code)); }
+  checkAbort(signal); // an abort during prepare must not dispatch, even if the adapter returned a handle
+  const options = {...call.config, system, purpose:'suishouji-suggestion', messages:[{role:'user',content:[{type:'text',text}]}], signal};
   const blocks=new Map(); let total=0, success=false;
   const put=(i,value,closed)=>{
-    if(blocks.get(i)?.closed)return;
-    if(!blocks.has(i) && blocks.size>=32)throw fault('FORMAT');
-    const prior=blocks.get(i)?.text || '';
-    const text=closed?value:prior+value; total+=Buffer.byteLength(text)-Buffer.byteLength(prior);
-    if(total>24576)throw fault('FORMAT');blocks.set(i,{text,closed});
+    if (!Number.isSafeInteger(i) || i<0 || typeof value!=='string' || value.length>MAX_OUTPUT_BYTES) throw fault('FORMAT');
+    const prior=blocks.get(i);
+    if(prior?.closed)return;
+    if(!prior && blocks.size>=32)throw fault('FORMAT');
+    // Count the append, not the whole prefix on every streamed token. A surrogate pair
+    // split by the adapter is 4 UTF-8 bytes after joining, not 3+3 replacement bytes.
+    const joinsPair=!closed && prior?.high && value.charCodeAt(0)>=0xdc00 && value.charCodeAt(0)<=0xdfff;
+    const bytes=(closed ? 0 : (prior?.bytes || 0))+Buffer.byteLength(value)-(joinsPair ? 2 : 0);
+    total+=bytes-(prior?.bytes || 0); if(total>MAX_OUTPUT_BYTES)throw fault('FORMAT');
+    const end=value.charCodeAt(value.length-1), high=!value && !closed ? prior?.high : end>=0xd800 && end<=0xdbff;
+    blocks.set(i,{text:closed ? value : (prior?.text || '')+value,bytes,closed,high});
   };
-  for await (const c of call.stream(options)) {
-    signal.throwIfAborted();
-    if (c.type==='text-delta') put(c.index,c.text,false);
-    if (c.type==='block-end' && c.block.type==='text') put(c.index,c.block.text,true);
-    if (c.type === 'tool-call-delta' || (c.type === 'block-end' && c.block.type === 'tool-call')) throw fault('FORMAT');
-    if (c.type === 'finish') {
-      if (c.reason.kind === 'aborted') throw fault('CANCELLED');
-      if (c.reason.kind === 'error') throw fault(mapFailure(c.reason.failure?.code));
-      if (c.reason.kind !== 'stop') throw fault('FORMAT');
-      success = true; break;
+  try {
+    for await (const c of call.stream(options)) {
+      checkAbort(signal);
+      if (c.type==='text-delta') put(c.index,c.text,false);
+      if (c.type==='block-end' && c.block.type==='text') put(c.index,c.block.text,true);
+      if (c.type==='tool-call-delta' || (c.type==='block-start' && c.blockType==='tool-call') ||
+          (c.type==='block-end' && c.block.type==='tool-call')) throw fault('FORMAT');
+      if (c.type==='finish') {
+        if (c.reason.kind==='aborted') throw fault('CANCELLED');
+        if (c.reason.kind==='error') throw fault(mapFailure(c.reason.failure?.code));
+        if (c.reason.kind!=='stop') throw fault('FORMAT');
+        success=true; break;
+      }
     }
-  }
+  } catch(e) { checkAbort(signal); throw fault(errors.has(e?.code) ? e.code : mapFailure(e?.code)); }
+  checkAbort(signal);
   if (!success) throw fault('MODEL');
-  try { return result(JSON.parse([...blocks.values()].map(b=>b.text).join(''))); } catch { throw fault('FORMAT'); }
+  const json=[...blocks].sort(([a],[b])=>a-b).map(([,b])=>b.text).join('');
+  try { return JSON.parse(json); } catch { throw fault('FORMAT'); }
+}
+
+export async function suggestWithHost(ctx, input, signal) {
+  return result(await requestCaptureJSON(ctx, input, signal, SYSTEM, 2048));
 }

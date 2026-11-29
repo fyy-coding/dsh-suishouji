@@ -598,6 +598,11 @@ function createState({ home, platform = process.platform, send, suggest, getBatc
     closed = true; binding = null; batch.reset(); clearTimeout(timer);
     if (started) { try { flush(); } catch { throw failure(failedDraft); } }
   }
-  return { init, onMessage, command, selectRegisteredVault, status, configChanged, dispose };
+  // Host-only snapshot for a human-requested range. No native frame or agent accepts a supplied vault path.
+  function reviewLocation() {
+    if (!started || closed || !cfg?.vault) throw failure('请先用 /suishouji settings 选择仓库。');
+    settingsFile.verify(); const {vault,inbox}=location(cfg); return {vault,inbox};
+  }
+  return { init, onMessage, command, selectRegisteredVault, reviewLocation, status, configChanged, dispose };
 }
 module.exports = { createState };

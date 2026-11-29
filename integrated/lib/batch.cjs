@@ -63,8 +63,9 @@ function safeLinks(dir, stat, report, staging) {
 }
 // Single bounded FD read, not a stream that can follow a growing file. Report retries compare
 // the result byte-for-byte; cleanup of the publisher's temp link can change ctime, not mtime.
-function readBytes(dir, name, limit, {report=false, prefixOnly=false, staging}={}) {
+function readBytes(dir, name, limit, {report=false, prefixOnly=false, staging, charge, expectedDir}={}) {
   const base = assertDirectory(dir), file = path.join(dir,name);
+  if (expectedDir && !sameFile(base,expectedDir)) throw error('ESTALE','扫描期间收件箱已被替换，请重新读取。');
   const stat = fs.lstatSync(file,{bigint:true});
   let safe=stat.isFile() && safeLinks(dir,stat,report,staging);
   if (!safe && report && stat.isFile() && stat.nlink===2n) {
@@ -77,7 +78,9 @@ function readBytes(dir, name, limit, {report=false, prefixOnly=false, staging}={
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   try {
     if (!stable(stat,fs.fstatSync(fd,{bigint:true}))) throw invalid();
-    const bytes = Buffer.alloc(stat.size > BigInt(limit) ? limit : Number(stat.size));
+    const length = stat.size > BigInt(limit) ? limit : Number(stat.size);
+    if (charge) charge(length); // Charge a range scan's shared byte budget before reading.
+    const bytes = Buffer.alloc(length);
     for (let offset=0; offset < bytes.length;) {
       const n = fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
       if (!n) throw invalid();
@@ -276,4 +279,11 @@ function publishBatch(cfg,batchId,items) {
     catch(e) { if(e.code!=='ENOENT') throw e; }
   }
 }
-module.exports={listNotes,readItem,publishBatch};
+// Range review shares exactly the legacy capture parser, link and directory guards. Load
+// the new entry points on demand so either CJS module can be required independently.
+module.exports={listNotes,readItem,publishBatch,
+  rangeReadIO:Object.freeze({getDirectory,assertDirectory,entriesIn,readBytes,parseCapture,sameFile,unchanged,
+    safeSourceName,legacyName,captureIndex,uniqueName,validID,hash,MAX_DATED_HEADS,MAX_INPUT,MAX_NOTE,directoryLimit}),
+  listRange:(...args)=>require('./range-read.cjs').listRange(...args),
+  catalogVault:(...args)=>require('./range-read.cjs').catalogVault(...args),
+  revalidateSource:(...args)=>require('./range-read.cjs').revalidateSource(...args)};

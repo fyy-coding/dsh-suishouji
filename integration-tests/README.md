@@ -7,8 +7,10 @@
 ```powershell
 # 从 DSH 会话运行可自动取 DSH_NODE_EXECUTABLE；普通终端请传 --desktop <DSH Desktop exe绝对路径>。
 py -3 -I -S -B integration-tests/windows-profile.py --framework-only
-py -3 -I -S -B integration-tests/windows-profile.py --artifact dist/suishouji-dsh-integrated-2.4.0.tgz
+py -3 -I -S -B integration-tests/windows-profile.py --artifact dist/suishouji-dsh-integrated-2.5.0.tgz
 ```
+
+范围整理另有 `node --test integration-tests/range-e2e.cjs`：使用临时合成笔记、实际本机 HTTP 和人审确认请求，按文件对比写入结果。它不启动真实用户浏览器，也不在个人库运行。下列原生流程还核验实际加载的 `/suishouji review status` 和不合法日期输入，不触发真实范围整理。
 
 验收流程：
 

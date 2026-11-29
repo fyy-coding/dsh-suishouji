@@ -7,6 +7,8 @@ import { spawn } from 'node:child_process';
 import { createState } from './state.cjs';
 import { normalizeBatchOptions, AI_DISABLED } from './batch-options.cjs';
 import { suggestWithHost, safeCode } from './model.js';
+import {createRangeReview,checkDates} from './range-session.js';
+import {propose} from './range-ai.js';
 const require=createRequire(import.meta.url);
 const root=fileURLToPath(new URL('../',import.meta.url));
 // 8 MiB PNG (base64) plus worst-case escaped 512 KiB text and envelope.
@@ -44,6 +46,31 @@ const reason=code=>({PLATFORM:'本机架构不在此包支持范围。',PROFILE:
 export function createRuntime(ctx,readConfig){
   const getBatchOptions=()=>normalizeBatchOptions(readConfig());
   let current=null,closed=false,last='尚未启动。';
+  let review=null,opening=false;
+  const reviewSummary=()=>{const s=review?.summary();return !s?.alive?'当前没有范围审阅。':`${s.from} 至 ${s.to}：共 ${s.total} 条，已归档 ${s.saved} 条。${s.phase==='running'?'正在生成；完成后自动打开本机审阅页。':s.notice||'建议仅供审阅，尚未自动写入。'}`;};
+  async function reviewCommand(action){
+    if(action==='status')return reviewSummary();
+    if(!review?.summary().alive)throw Error('当前没有可打开的范围审阅。请说“整理上周的随手记”，或输入 /suishouji organize 上周。');
+    if(action==='close'){await review.close();return '已结束此审阅；未确认的内容没有写入。';}
+    if(action==='stop'){review.cancel();return '已请求停止模型生成。可用 /suishouji review 查看并手动处理。';}
+    try{await review.open();return '已请求打开本机 HTML 审阅页。';}catch{throw Error('本机浏览器未能打开。请检查默认浏览器，再用 /suishouji review 重试。');}
+  }
+  async function beginRange(from,to,manual=false){
+    checkDates(from,to);if(opening)throw Error('正在准备范围审阅，请稍候。');
+    if(review?.summary().alive){const s=review.summary();if(s.from===from&&s.to===to){if(!manual&&s.phase==='ready'&&getBatchOptions().batchAiEnabled){const res=await review.generate(true);if(res?.error)throw Error(res.error);return reviewSummary();}return reviewSummary()+' 用 /suishouji review 打开当前审阅；不会重复发给模型。';}throw Error('另一个日期范围仍在审阅中；先用 /suishouji review 检查，或用 /suishouji review close 放弃未确认的建议，再开始新范围。');}
+    opening=true;let candidate;
+    try{const r=current||start();if(!r||!(await r.ready)||r.ended||closed)throw Error(getStatus());
+      const cfg=r.state.reviewLocation(),opts=getBatchOptions();
+      const checkLocation=()=>{try{if(closed||current!==r||r.ended)return false;const c=r.state.reviewLocation();return cfg.vault===c.vault&&cfg.inbox===c.inbox;}catch{return false;}};
+      candidate=await createRangeReview({cfg,from,to,limit:opts.batchCandidateLimit,readOptions:getBatchOptions,checkLocation,
+        propose:(source,catalog,signal)=>propose(ctx,source,catalog,signal),openOnReady:!manual&&opts.batchAiEnabled,onClose:()=>{if(candidate===review)review=null;}});
+      if(!checkLocation()){await candidate.close();throw Error('仓库或插件状态已改变，请重试。');}
+      review=candidate;const {total}=review.summary();if(!total){await candidate.close();return `${from} 至 ${to} 没有可识别的随手记；未调用模型或写入文件。`;}
+      if(manual||!opts.batchAiEnabled){await reviewCommand('open');return `${from} 至 ${to} 共 ${total} 条，已请求打开本机审阅页。未调用模型。`;}
+      const result=await candidate.generate();if(result?.error)throw Error(result.error);
+      return `${from} 至 ${to} 共 ${total} 条；完成后会打开本机 HTML 审阅页。未确认前不写入；/suishouji review 可查看进度。`;
+    }catch(e){if(e?.syscall||e?.path||!/[\u3400-\u9fff]/u.test(e?.message||''))throw Error('未能准备范围审阅。请检查收件箱、默认浏览器或本机文件权限。');throw e;}finally{opening=false;}
+  }
   const getStatus=()=>{
     const s=current?.state?.status();const active=!!current?.handshake&&!current.ended;
     const {batchAiEnabled,batchCandidateLimit}=getBatchOptions();
@@ -85,13 +112,13 @@ export function createRuntime(ctx,readConfig){
       return r;
     }catch(e){if(!r?.child){try{unlock?.();}catch{}current=null;last=reason(e.message);return null;}errcode='GONE';r.child.kill();return r;}
   }
-  return {start,status:getStatus,configChanged(){if(!closed)current?.state?.configChanged();},async selectRegisteredVault(vault){
+  return {start,status:getStatus,beginRange,reviewCommand,configChanged(){if(!closed){current?.state?.configChanged();const s=review?.summary(),o=getBatchOptions();if(s&&(!o.batchAiEnabled||s.total>o.batchCandidateLimit))review.cancel();}},async selectRegisteredVault(vault){
     const r=current||start();if(!r||!(await r.ready)||r.ended||closed)throw Error(getStatus());
     r.state.selectRegisteredVault(vault);return '仓库已设置；位置见 /suishouji settings。';
   },async command(action){
     if(action==='status')return getStatus();const r=current||start();if(!r||!(await r.ready)||r.ended||closed)throw Error(getStatus());r.state.command(action);
     return ({capture:'已请求打开随手记，读取本次剪贴板。',manual:'已请求手动记录，不读取剪贴板。',settings:'已请求打开随手记设置。',batch:getBatchOptions().batchAiEnabled?'已请求打开已存摘录；未调用模型。':AI_DISABLED})[action];
-  },async close(){closed=true;const r=current;if(!r||r.ended)return;
+  },async close(){closed=true;const r=current;await review?.close();if(!r||r.ended)return;
     if(r.handshake && r.child.stdin.writable){try{const ack=new Promise(f=>r.drainAck=f);r.child.stdin.write('{"t":"drain"}\n');await Promise.race([ack,r.end,later(900)]);}catch{}}
     try{r.child.stdin.end('{"t":"quit"}\n');}catch{}await Promise.race([r.end,later(1800)]);if(!r.ended){r.child.kill('SIGKILL');await Promise.race([r.end,later(1500)]);}}};
 }
